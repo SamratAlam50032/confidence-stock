@@ -27,7 +27,7 @@ table{width:100%;border-collapse:collapse}th{text-align:left;color:var(--muted);
 .ext{display:inline-block;border:2px solid var(--red);border-radius:50%;padding:0 8px;color:var(--red);font-size:11px}
 select.s-paid{color:var(--green)}select.s-due{color:var(--red)}select.s-return,select.s-adjust{color:var(--wink)}
 [hidden]{display:none!important}
-.fit table{min-width:0}
+.fit table,#stk table{min-width:0!important}
 .logo{background:#2A1119;color:var(--gold)}.tabs{background:var(--bar);border:0;border-radius:12px;padding:4px}.tab{border:0;border-radius:9px;color:var(--ink)}.tab.active{background:#2A1119;color:#fff}
 .btn{background:#8E1F45;color:#fff}.btn.green{background:#2A1119}.btn.secondary{background:var(--soft);color:var(--ink)}.btn.danger{background:#fff0f0;color:var(--red)}.note{border-color:var(--line)}
 input[type=date],input[type=month]{-webkit-appearance:none;appearance:none;display:block;width:100%;height:42px;text-align:left}input::-webkit-date-and-time-value{text-align:left;margin:0}
@@ -54,9 +54,41 @@ const pad=n=>String(n).padStart(2,'0');
 const today=()=>{const d=new Date();return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())};
 const num=v=>v===''||v==null||!isFinite(+v)||+v<0?null:+v;
 const tk=n=>n==null?'—':'৳'+Math.round(n).toLocaleString('en-IN');
-const S={items:[],buys:[],sales:[],lock:null};
+const S={items:[],buys:[],sales:[],payments:[],lock:null};
 let db=null,sample=null,caps=null,page='sales',open=false,filt={date:'',due:false},month=today().slice(0,7),draft={sales:null,bill:null},q='',downloads=null;
-const PAGES=[['sales','Daily Sales'],['dues','Dues'],['stock','Stock List'],['home','Overview'],['khata','Khata Photo'],['bill','Supplier Bill'],['money','Monthly Report 🔒']];
+const PAGES=[['sales','Daily Sales'],['dues','Dues'],['stock','Stock List'],['home','Overview'],['khata','Khata Photo'],['bill','Supplier Bill']];
+const custKey=n=>String(n||'').trim().toLowerCase()||'no name';
+const tot=(s,side)=>side==='sup'?(s.buy??0)*s.qty:(s.sell??0)*s.qty;
+const stOf=(s,side)=>side==='sup'?(s.supStatus||''):s.status;
+const paidOf=(s,side)=>side==='sup'?(+s.supPaid||0):(+s.paidAmt||0);
+const dueOf=(s,side='cus')=>stOf(s,side)==='due'?Math.max(0,tot(s,side)-paidOf(s,side)):0;
+const nameOf=(s,side)=>side==='sup'?s.supplier:s.customer;
+const KIND={paid:'Paid',adjust:'Adjust'};
+async function pay(side,name,amount,date,kind,note){
+  const key=custKey(name);
+  const lines=S.sales.filter(s=>(side==='sup'?s.ext&&s.supStatus:true)&&custKey(nameOf(s,side))===key&&dueOf(s,side)>0).sort((a,b)=>a.date.localeCompare(b.date));
+  const total=lines.reduce((t,s)=>t+dueOf(s,side),0);
+  if(!(amount>0)){say('Enter an amount.');return false}
+  if(amount>total+0.001){say('That is more than the amount due ('+tk(total)+').');return false}
+  let left=amount;
+  for(const s of lines){
+    if(left<=0.001)break;
+    const use=Math.min(left,dueOf(s,side));left-=use;
+    const np=paidOf(s,side)+use,done=np>=tot(s,side)-0.001;
+    const upd=side==='sup'?{...s,supPaid:np,...(done?{supStatus:kind,supPaidDate:date}:{})}:{...s,paidAmt:np,...(done?{status:kind,paidDate:date}:{})};
+    if(!await put('sales',upd))return false;
+  }
+  return put('payments',{id:newId(),side,name:String(name||'').trim()||'No name',key,amount,date,kind,note:note||''});
+}
+async function setLine(s,side,status){
+  const left=dueOf(s,side)||Math.max(0,tot(s,side)-paidOf(s,side));
+  const p=side==='sup'?{supStatus:status}:{status};
+  if(status==='paid'||status==='adjust'){
+    Object.assign(p,side==='sup'?{supPaid:tot(s,side),supPaidDate:today()}:{paidAmt:tot(s,side),paidDate:today()});
+    if(left>0&&stOf(s,side)==='due'&&!await put('payments',{id:newId(),side,name:String(nameOf(s,side)||'').trim()||'No name',key:custKey(nameOf(s,side)),amount:left,date:today(),kind:status,note:'Marked from sales list'}))return;
+  }else if(status==='due'){Object.assign(p,side==='sup'?{supPaid:0}:{paidAmt:0})}
+  await put('sales',{...s,...p});
+}
 const STATUS={due:'Due',paid:'Paid',return:'Return',adjust:'Adjust'};
 
 function say(t){const m=$('#msg');m.textContent=t;m.hidden=false;clearTimeout(say.t);say.t=setTimeout(()=>m.hidden=true,4000)}
@@ -79,31 +111,48 @@ const byName=n=>S.items.find(i=>i.name.trim().toLowerCase()===String(n||'').trim
 function draw(){
   $('#nav').innerHTML=PAGES.map(([k,v])=>`<button class="tab ${k===page?'active':''}" data-p="${k}">${v}</button>`).join('');
   $('#ex').hidden=![...S.items,...S.sales].some(x=>x.ex);
-  ({home:vHome,sales:vSales,dues:vDues,khata:()=>vPhoto('sales'),bill:()=>vPhoto('bill'),stock:vStock,money:vMoney})[page]();
+  ({home:vHome,sales:vSales,dues:vDues,khata:()=>vPhoto('sales'),bill:()=>vPhoto('bill'),stock:vStock,})[page]();
 }
 const card=(l,v,n)=>`<div class="card"><div class="stat-label">${l}</div><div class="stat">${v}</div><div class="stat-sub">${n}</div></div>`;
 const table=(heads,rows,empty)=>`<div class="tablewrap"><table><tr>${heads.map(h=>`<th>${h}</th>`).join('')}</tr>${rows||`<tr><td colspan="${heads.length}" class="empty">${empty}</td></tr>`}</table></div>`;
 const panel=(title,body,extra='')=>`<div class="panel"><div class="panel-head"><h2>${title}</h2>${extra}</div>${body}</div>`;
 function vHome(){
   const m=S.sales.filter(s=>s.date.startsWith(today().slice(0,7))&&s.status!=='return');
-  const low=S.items.filter(i=>stockOf(i)<=5),sum=a=>a.reduce((t,x)=>t+x.qty,0);
+  const low=S.items.filter(i=>stockOf(i)<=5&&((+i.open||0)>0||S.buys.some(x=>x.itemId===i.id)||S.sales.some(x=>x.itemId===i.id))),sum=a=>a.reduce((t,x)=>t+x.qty,0);
   const act=[...S.sales.map(s=>[s.date,s.name,(s.ext?'External sale':'Sale')+' · '+STATUS[s.status],s.qty]),...S.buys.map(b=>[b.date,b.name,'Purchase',b.qty])].sort((a,b)=>b[0].localeCompare(a[0])).slice(0,8);
-  $('#main').innerHTML=`<div class="grid">${card('Total products',S.items.length,'Items in stock list')}${card('Total units in stock',S.items.reduce((t,i)=>t+stockOf(i),0),'Current quantity')}${card('Sold this month',sum(m),'Units, returns excluded')}${card('Pending payments',S.sales.filter(s=>s.status==='due').length,'Sales still due')}</div>`
+  $('#main').innerHTML=`<div class="grid">${card('Total products',S.items.length,'Items in stock list')}${card('Total units in stock',S.items.reduce((t,i)=>t+stockOf(i),0),'Current quantity')}${card('Sold this month',sum(m),'Units, returns excluded')}${card('Pending payments',S.sales.filter(s=>dueOf(s)>0).length,'Sales still due')}${open?card('Money in stock',tk(S.items.reduce((t,i)=>t+stockOf(i)*(i.buy||0),0)),'Quantity × buying price'):''}</div>`
   +panel('Recent activity',table(['Date','Product','Activity','Qty'],act.map(r=>`<tr><td>${r[0]}</td><td>${esc(r[1])}</td><td>${esc(r[2])}</td><td>${r[3]}</td></tr>`).join(''),'No activity yet.'),`<div class="actions">${downloads&&open?'<button class="btn secondary small" id="backup">Export backup</button>':''}<button class="btn small" data-p="sales">+ Daily sale</button></div>`)
-  +panel(`Low stock (${low.length})`,table(['Product','Stock'],low.map(i=>`<tr><td>${esc(i.name)}</td><td><span class="pill low">${stockOf(i)} ${esc(i.unit||'pcs')}</span></td></tr>`).join(''),'Nothing is running low.'));
+  +panel(`Low stock (${low.length})`,table(['Product','Stock'],low.map(i=>`<tr><td>${esc(i.name)}</td><td><span class="pill low">${stockOf(i)} ${esc(i.unit||'pcs')}</span></td></tr>`).join(''),'Nothing is running low.'))
+  +moneyHtml();
+}
+function parties(side){
+  const by={};
+  const get=(name,key)=>by[key]??={name:String(name||'').trim()||'No name',lines:[],pays:[],due:0};
+  for(const x of S.sales){
+    if(side==='sup'&&!(x.ext&&x.supStatus))continue;
+    const n=nameOf(x,side),p=get(n,custKey(n));
+    p.lines.push(x);p.due+=dueOf(x,side);
+  }
+  for(const p of S.payments.filter(p=>p.side===side)){get(p.name,p.key).pays.push(p)}
+  return Object.values(by).filter(p=>p.due>0||p.pays.length).sort((a,b)=>b.due-a.due||a.name.localeCompare(b.name));
+}
+const payForm=(side,p)=>`<form class="payform formgrid" data-side="${side}" data-name="${esc(p.name)}"><div class="field"><label>Amount ${side==='sup'?'you paid':'received'}</label><input name="amt" type="number" min="1" step="any" max="${p.due}" placeholder="max ${Math.round(p.due)}" required></div><div class="field"><label>Date</label><input name="dt" type="date" value="${today()}" required></div><div class="field"><label>Type</label><select name="kind"><option value="paid">Paid</option><option value="adjust">Adjust</option></select></div><div class="field"><label>Note</label><input name="note"></div><button class="btn green">Record</button></form>`;
+const history=p=>p.pays.length?`<details style="margin-top:10px"><summary><strong>History (${p.pays.length})</strong></summary>${table(['Date','Amount','Type','Note'],[...p.pays].sort((a,b)=>b.date.localeCompare(a.date)).map(y=>`<tr><td>${y.date}</td><td>${tk(y.amount)}</td><td>${KIND[y.kind]||y.kind}</td><td style="white-space:normal">${esc(y.note)}</td></tr>`).join(''),'')}</details>`:'';
+function partyPanel(side,p){
+  const dl=p.lines.filter(x=>dueOf(x,side)>0).sort((a,b)=>a.date.localeCompare(b.date));
+  const rows=dl.map(x=>`<tr><td>${side==='sup'?(x.buyDate||x.date):x.date}</td><td style="white-space:normal">${esc(x.name)}${side==='sup'&&x.supNote?`<div class="muted" style="font-size:11px">${esc(x.supNote)}</div>`:''}</td><td>${x.qty}</td><td>${tk(tot(x,side))}</td><td>${paidOf(x,side)?tk(paidOf(x,side)):'—'}</td><td><strong>${tk(dueOf(x,side))}</strong></td><td><select class="s-due" ${side==='sup'?'data-sst':'data-st'}="${x.id}" aria-label="Status">${opts('due')}</select></td></tr>`).join('');
+  return panel(esc(p.name),(dl.length?table(['Date','Product','Qty','Total','Paid','Due','Status'],rows,''):'<p class="muted">Nothing due.</p>')+(p.due>0?payForm(side,p):'')+history(p),`<strong style="color:${p.due>0?'var(--red)':'var(--green)'}">${p.due>0?tk(p.due):'Settled'}</strong>`);
 }
 function vDues(){
-  const by={};
-  for(const s of S.sales.filter(s=>s.status==='due').sort((a,b)=>a.date.localeCompare(b.date))){const name=String(s.customer||'').trim()||'No name';(by[name.toLowerCase()]??={name,rows:[],total:0}).rows.push(s);by[name.toLowerCase()].total+=(s.sell??0)*s.qty}
-  const list=Object.values(by).sort((a,b)=>b.total-a.total);
-  $('#main').innerHTML=`<div class="grid" style="grid-template-columns:repeat(2,1fr)">${card('Total due',tk(list.reduce((t,c)=>t+c.total,0)),'All unpaid sales')}${card('Customers with dues',list.length,'Companies and people')}</div>`
-  +(list.map(c=>panel(esc(c.name),table(['Date','Product','Qty','Total','Status'],c.rows.map(s=>`<tr><td>${s.date}</td><td>${esc(s.name)}</td><td>${s.qty}</td><td>${s.sell==null?'—':tk(s.sell*s.qty)}</td><td><select class="s-due" data-st="${s.id}" aria-label="Status">${opts(s.status)}</select></td></tr>`).join(''),''),`<strong style="color:var(--red)">${tk(c.total)}</strong>`)).join('')||panel('Dues','<p class="muted">No one owes anything.</p>'));
+  const cu=parties('cus'),su=parties('sup'),sum=l=>l.reduce((t,p)=>t+p.due,0);
+  const sec=(title,side,list)=>{const open_=list.filter(p=>p.due>0),shut=list.filter(p=>p.due<=0);return `<h2 style="margin:18px 0 10px">${title}</h2>`+(open_.map(p=>partyPanel(side,p)).join('')||'<div class="panel"><p class="muted">Nothing due.</p></div>')+(shut.length?`<details><summary class="muted">Settled (${shut.length})</summary>${shut.map(p=>partyPanel(side,p)).join('')}</details>`:'')};
+  $('#main').innerHTML=`<div class="grid" style="grid-template-columns:repeat(2,1fr)">${card('Customers owe you',tk(sum(cu)),cu.filter(p=>p.due>0).length+' companies / people')}${card('You owe suppliers',tk(sum(su)),'External items')}</div>`+sec('Customers owe you','cus',cu)+sec('You owe suppliers (external items)','sup',su);
 }
 function saleRows(){
-  return S.sales.filter(s=>(!filt.date||s.date===filt.date)&&(!filt.due||s.status==='due')).sort((a,b)=>b.date.localeCompare(a.date)).map(s=>`<tr><td>${s.date}</td><td>${esc(s.customer)}</td><td><strong>${esc(s.name)}</strong> ${s.ext?'<span class="ext">External</span>':''}</td><td>${s.qty}</td><td>${tk(s.sell)}</td><td>${s.sell==null?'—':tk(s.sell*s.qty)}</td><td><select class="s-${s.status}" data-st="${s.id}" aria-label="Status">${opts(s.status)}</select></td><td><button class="btn danger small" data-del="sales:${s.id}">Delete</button></td></tr>`).join('');
+  return S.sales.filter(s=>(!filt.date||s.date===filt.date)&&(!filt.due||s.status==='due')).sort((a,b)=>b.date.localeCompare(a.date)).map(s=>`<tr><td>${s.date}</td><td>${esc(s.customer)}</td><td><strong>${esc(s.name)}</strong> ${s.ext?'<span class="ext">External</span>':''}</td><td>${s.qty}</td><td>${tk(s.sell)}</td><td>${s.sell==null?'—':tk(s.sell*s.qty)}</td><td><select class="s-${s.status}" data-st="${s.id}" aria-label="Status">${opts(s.status)}</select>${s.paidDate&&s.status!=='due'?`<div class="muted" style="font-size:11px">${s.paidDate}</div>`:s.status==='due'&&s.paidAmt?`<div class="muted" style="font-size:11px">paid ${tk(s.paidAmt)}</div>`:''}</td><td><button class="btn danger small" data-del="sales:${s.id}">Delete</button></td></tr>`).join('');
 }
 function vSales(){
-  $('#main').innerHTML=panel('New sale',`<form id="fSale" class="formgrid"><div class="field"><label for="d">Date</label><input id="d" type="date" value="${today()}" required></div><div class="field"><label for="c">Customer / shop</label><input id="c"></div><div class="field"><label for="n">Product</label><input id="n" list="names" required></div><div class="field"><label for="q">Quantity</label><input id="q" type="number" min="0.01" step="any" value="1" required></div><div class="field"><label for="sp">Selling price (each)</label><input id="sp" type="number" min="0" step="any" required></div><div class="field"><label for="bp">Buying price (optional)</label><input id="bp" type="number" min="0" step="any"></div><div class="field"><label for="x">Source</label><select id="x"><option value="">Own stock</option><option value="1">External</option></select></div><div class="field"><label for="st">Status</label><select id="st">${opts('due')}</select></div><datalist id="names">${S.items.map(i=>`<option value="${esc(i.name)}">`).join('')}</datalist><button class="btn green">Save entry</button></form>`)
+  $('#main').innerHTML=panel('New sale',`<form id="fSale" class="formgrid"><div class="field"><label for="d">Date</label><input id="d" type="date" value="${today()}" required></div><div class="field"><label for="c">Customer / shop</label><input id="c"></div><div class="field"><label for="n">Product</label><input id="n" list="names" required></div><div class="field"><label for="q">Quantity</label><input id="q" type="number" min="0.01" step="any" value="1" required></div><div class="field"><label for="sp">Selling price (each)</label><input id="sp" type="number" min="0" step="any" required></div><div class="field"><label for="bp">Buying price (optional)</label><input id="bp" type="number" min="0" step="any"></div><div class="field"><label for="x">Source</label><select id="x"><option value="">Own stock</option><option value="1">External</option></select></div><div class="field"><label for="st">Customer payment</label><select id="st">${opts('due')}</select></div><div class="field"><label for="spd">Customer paid date</label><input id="spd" type="date"></div><div id="extf" hidden style="display:contents"><div class="field"><label for="sup">Collected from</label><input id="sup" list="sups"></div><div class="field"><label for="bd">Buying date</label><input id="bd" type="date" value="${today()}"></div><div class="field"><label for="ss">You paid them?</label><select id="ss">${opts('due')}</select></div><div class="field"><label for="ssd">Paid to them on</label><input id="ssd" type="date"></div><div class="field"><label for="sn">Note</label><input id="sn"></div></div><datalist id="sups">${[...new Set(S.sales.map(x=>String(x.supplier||'').trim()).filter(Boolean))].map(n=>`<option value="${esc(n)}">`).join('')}</datalist><datalist id="names">${S.items.map(i=>`<option value="${esc(i.name)}">`).join('')}</datalist><button class="btn green">Save entry</button></form>`)
   +panel('Sales history',`<div class="toolbar"><input id="fd" type="date" value="${filt.date}" aria-label="Show date"><button class="btn secondary" id="all">All days</button><button class="btn ${filt.due?'':'secondary'}" id="due">Due only</button></div>`+table(['Date','Customer','Product','Qty','Price','Total','Status',''],saleRows(),'No sales here yet.'));
 }
 const opts=v=>Object.entries(STATUS).map(([k,t])=>`<option value="${k}" ${k===v?'selected':''}>${t}</option>`).join('');
@@ -121,22 +170,22 @@ async function addSeed(){
 }
 let seeded=false;
 function stockRows(){
-  return S.items.filter(i=>(!cat||i.category===cat)&&[i.name,i.code,i.category].join(' ').toLowerCase().includes(q.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})).map(i=>{const n=stockOf(i);return `<tr><td style="white-space:normal;min-width:150px"><strong>${esc(i.name)}</strong><div class="muted" style="font-size:11px">${esc([i.code,i.category].filter(Boolean).join(' · '))}</div></td><td><input type="number" min="0" inputmode="numeric" style="width:76px" data-count="${i.id}" value="${n}" aria-label="Current stock"></td><td><span class="pill ${n<=5?'low':''}">${n<=0?'Empty':n<=5?'Low':'In stock'}</span></td><td><input type="number" min="0" style="width:90px" data-sell="${i.id}" value="${i.sell??''}" aria-label="Selling price"></td><td>${open?`<input type="number" min="0" style="width:90px" data-buy="${i.id}" value="${i.buy??''}" aria-label="Buying price">`:'🔒'}</td><td><button class="btn danger small" data-del="items:${i.id}">Delete</button></td></tr>`}).join('')||'<tr><td colspan="6" class="empty">No products found.</td></tr>';
+  return S.items.filter(i=>(!cat||i.category===cat)&&[i.name,i.code,i.category].join(' ').toLowerCase().includes(q.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})).map(i=>{const n=stockOf(i);return `<tr><td style="white-space:normal"><div style="width:120px;word-break:break-word"><strong>${esc(i.name)}</strong><div class="muted" style="font-size:11px">${esc([i.code,i.category].filter(Boolean).join(' · '))}</div><button class="btn danger small" style="padding:2px 8px;margin-top:4px" data-del="items:${i.id}">Delete</button></div></td><td><input type="number" min="0" inputmode="numeric" style="width:62px;padding:4px" data-count="${i.id}" value="${n}" aria-label="Current stock"></td><td><input type="number" min="0" inputmode="numeric" style="width:72px;padding:4px" data-buy="${i.id}" value="${i.buy??''}" aria-label="Buying price"></td></tr>`}).join('')||'<tr><td colspan="3" class="empty">No products found.</td></tr>';
 }
-const stockTable=()=>`<table><tr>${['Product','Stock','Status','Selling','Buying',''].map(h=>`<th>${h}</th>`).join('')}</tr>${stockRows()}</table>`;
+const stockTable=()=>`<table><tr>${['Product','Stock','Buying'].map(h=>`<th>${h}</th>`).join('')}</tr>${stockRows()}</table>`;
 function vStock(){
-  $('#main').innerHTML=(seeded?'':`<div class="note" style="margin:0 0 14px">${SEED.length} Hanna, glassware and plastic items from your website, sizes listed separately. <button class="btn small" id="seed">Add to stock list</button></div>`)+panel('Add product',`<form id="fItem" class="formgrid"><div class="field"><label for="n">Product name</label><input id="n" required></div><div class="field"><label for="code">Code</label><input id="code"></div><div class="field"><label for="cat">Category</label><input id="cat"></div><div class="field"><label for="unit">Unit</label><input id="unit" value="pcs"></div><div class="field"><label for="q">Current stock</label><input id="q" type="number" min="0" step="any" required></div><div class="field"><label for="bp">Buying price</label><input id="bp" type="number" min="0" step="any"></div><div class="field"><label for="sp">Selling price</label><input id="sp" type="number" min="0" step="any"></div><button class="btn">+ Add product</button></form>`)
+  $('#main').innerHTML=(seeded?'':`<div class="note" style="margin:0 0 14px">${SEED.length} Hanna, glassware and plastic items from your website, sizes listed separately. <button class="btn small" id="seed">Add to stock list</button></div>`)+panel('Add product',`<form id="fItem" class="formgrid"><div class="field"><label for="n">Product name</label><input id="n" required></div><div class="field"><label for="code">Code</label><input id="code"></div><div class="field"><label for="cat">Category</label><input id="cat"></div><div class="field"><label for="unit">Unit</label><input id="unit" value="pcs"></div><div class="field"><label for="q">Current stock</label><input id="q" type="number" min="0" step="any" required></div><div class="field"><label for="bp">Buying price</label><input id="bp" type="number" min="0" step="any"></div><button class="btn">+ Add product</button></form>`)
   +panel('Product stock',`<div class="toolbar"><input id="search" placeholder="Search name or code" value="${esc(q)}" aria-label="Search"><select id="catf" aria-label="Category" style="max-width:170px"><option value="">All categories</option>${[...new Set(S.items.map(i=>i.category).filter(Boolean))].sort().map(c=>`<option ${c===cat?'selected':''}>${esc(c)}</option>`).join('')}</select></div><div class="tablewrap" id="stk">${stockTable()}</div><p class="muted">To see buying prices, unlock Monthly Report first.</p>`);
 }
 async function hash(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('cs:'+t));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
-function vMoney(){
-  if(!open){$('#main').innerHTML=panel(S.lock?'Enter your password':'First time: create a password',`<form id="fLock" class="toolbar"><input id="pw" type="password" minlength="4" required aria-label="Password"><button class="btn">${S.lock?'Unlock':'Set password'}</button></form>`);return}
+function moneyHtml(){
+  if(!open){return panel(S.lock?'Enter your password':'First time: create a password',`<form id="fLock" class="toolbar"><input id="pw" type="password" minlength="4" required aria-label="Password"><button class="btn">${S.lock?'Unlock':'Set password'}</button></form>`)}
   const all=S.sales.filter(s=>s.date.startsWith(month)),m=all.filter(s=>s.status!=='return');
   let total=0,profit=0,miss=0,due=0;
-  for(const s of m){if(s.sell==null){miss++;continue}total+=s.sell*s.qty;if(s.status==='due')due+=s.sell*s.qty;const b=s.buy??S.items.find(i=>i.id===s.itemId)?.buy;if(b==null)miss++;else profit+=(s.sell-b)*s.qty}
+  for(const s of m){if(s.sell==null){miss++;continue}total+=s.sell*s.qty;due+=dueOf(s);const b=s.buy??S.items.find(i=>i.id===s.itemId)?.buy;if(b==null)miss++;else profit+=(s.sell-b)*s.qty}
   const by={};for(const s of all){const r=by[s.name]??={own:0,ext:0,ret:0};if(s.status==='return')r.ret+=s.qty;else r[s.ext?'ext':'own']+=s.qty}
   const need=m.filter(s=>s.buy==null&&s.ext);
-  $('#main').innerHTML=`<div class="toolbar"><input id="mo" type="month" value="${month}" style="max-width:190px" aria-label="Month"><button class="btn secondary" id="lockNow">Lock</button></div><div class="grid">${card('Monthly sales',tk(total),'Returns excluded')}${card('Profit',tk(profit),miss?miss+' lines missing a price':'Selling minus buying')}${card('Still due',tk(due),'Included in sales')}${card('Returned units',all.filter(s=>s.status==='return').reduce((t,s)=>t+s.qty,0),'This month')}</div>`
+  return `<h2 style="margin:18px 0 10px">Monthly report</h2><div class="toolbar"><input id="mo" type="month" value="${month}" style="max-width:190px" aria-label="Month"><button class="btn secondary" id="lockNow">Lock</button></div><div class="grid">${card('Monthly sales',tk(total),'Returns excluded')}${card('Profit',tk(profit),miss?miss+' lines missing a price':'Selling minus buying')}${card('Still due',tk(due),'Included in sales')}${card('Returned units',all.filter(s=>s.status==='return').reduce((t,s)=>t+s.qty,0),'This month')}</div>`
   +customerTotals(m)
   +panel('By product',table(['Product','Own stock sold','External sold','Returned'],Object.entries(by).map(([n,r])=>`<tr><td>${esc(n)}</td><td>${r.own}</td><td>${r.ext}</td><td>${r.ret}</td></tr>`).join(''),'No sales this month.'))
   +(need.length?panel('Add buying price for external items',need.map(s=>`<div class="toolbar"><span>${s.date} · ${esc(s.name)} × ${s.qty}</span><input type="number" min="0" data-sb="${s.id}" placeholder="Buying price" aria-label="Buying price" style="max-width:160px"></div>`).join('')):'');
@@ -145,19 +194,19 @@ const photoDate={sales:today(),bill:today()};
 const isDup=(isS,x)=>(isS?S.sales:S.buys).some(o=>o.date===x.date&&o.name===x.name&&o.qty===x.qty&&(o.customer??o.supplier??'')===x.who);
 function customerTotals(m){
   const by={};
-  for(const s of m){const name=String(s.customer||'').trim()||'No name';const c=by[name.toLowerCase()]??={name,total:0,due:0,lines:[]};const t=(s.sell??0)*s.qty;c.total+=t;if(s.status==='due')c.due+=t;c.lines.push(s)}
+  for(const s of m){const name=String(s.customer||'').trim()||'No name';const c=by[name.toLowerCase()]??={name,total:0,due:0,lines:[]};const t=(s.sell??0)*s.qty;c.total+=t;c.due+=dueOf(s);c.lines.push(s)}
   const rows=Object.values(by).sort((a,b)=>b.total-a.total).map(c=>`<tr><td style="white-space:normal"><details><summary><strong>${esc(c.name)}</strong></summary>${c.lines.sort((a,b)=>a.date.localeCompare(b.date)).map(s=>`<div class="muted" style="font-size:12px">${s.date} · ${esc(s.name)} × ${s.qty} · ${s.sell==null?'—':tk(s.sell*s.qty)}</div>`).join('')}</details></td><td><strong>${tk(c.total)}</strong></td><td style="color:var(--red)">${c.due?tk(c.due):'—'}</td></tr>`).join('');
   return `<div class="fit">${panel('Monthly total by company / person',table(['Name','Total','Due'],rows,'No sales this month.'))}</div>`;
 }
 function vPhoto(kind){
   if(!aiKey){$('#main').innerHTML=panel('Turn on photo reading',`<p class="muted">Paste your free Google Gemini API key once. It is saved in your shop database for all your devices.</p><form id="fKey" class="toolbar"><input id="key" type="password" required aria-label="API key" placeholder="Gemini API key"><button class="btn">Save key</button></form>`);return}
   const isS=kind==='sales',d=draft[kind];
-  $('#main').innerHTML=panel(isS?'Upload daily khata page':'Upload supplier bill',`<div class="upload"><div class="field" style="max-width:220px;margin:0 auto 12px"><label for="pd">Date of this page</label><input id="pd" type="date" style="display:block" value="${photoDate[kind]}" required></div><div style="font-size:30px">📷</div><p><strong>${isS?'Photo of your sales khata page':'Photo of the bill from the shop you bought from'}</strong></p>${sample&&caps?.images?'<input id="file" type="file" accept="image/*" style="display:block;max-width:300px;margin:auto" aria-label="Choose photo">':''}${d?.url?`<img class="preview" src="${d.url}" alt="Uploaded page">`:''}${d?.file&&!d.busy?'<p><button class="btn secondary" id="turn">↻ Rotate and read again</button></p>':''}<p role="status">${d?.busy?'Reading the photo…':esc(d?.err||'')}</p></div><div class="note">${isS?'"Paid" written beside a line marks it Paid. A circle around the customer name means that sale is not saved. A circled note beside a product marks it External.':'Items on the bill are added to stock and buying prices are filled in.'}</div>`)+(d?.rows?review(kind,d.rows):'');
+  $('#main').innerHTML=panel(isS?'Upload daily khata page':'Upload supplier bill',`<div class="upload"><div class="field" style="max-width:220px;margin:0 auto 12px"><label for="pd">Date of this page</label><input id="pd" type="date" style="display:block" value="${photoDate[kind]}" required></div><div style="font-size:30px">📷</div><p><strong>${isS?'Photo of your sales khata page':'Photo of the bill from the shop you bought from'}</strong></p>${sample&&caps?.images?'<input id="file" type="file" accept="image/*" style="display:block;max-width:300px;margin:auto" aria-label="Choose photo">':''}${d?.url?`<img class="preview" src="${d.url}" alt="Uploaded page">`:''}${d?.file&&!d.busy?'<p><button class="btn secondary" id="turn">↻ Rotate and read again</button> <button class="btn secondary" id="retake">📷 Retake photo</button></p>':''}<p role="status">${d?.busy?'Reading the photo…':esc(d?.err||'')}</p></div><div class="note">${isS?'"Paid" written beside a line marks it Paid. A circle around the customer name means that sale is not saved. A circled note beside a product marks it External.':'Items on the bill are added to stock and buying prices are filled in.'}</div>`)+(d?.rows?review(kind,d.rows):'');
 }
 function review(kind,rows){
   const isS=kind==='sales';
   const cell=(i,k,v,t='text',w=110)=>`<input type="${t}" data-r="${i}" data-k="${k}" value="${esc(v??'')}" style="width:${w}px" aria-label="${k}">`;
-  return panel('Check before saving',table(['Add','Date',isS?'Customer':'Supplier','Product','Qty',...(isS?['Selling']:[]),'Buying',...(isS?['External','Status']:[]),''],rows.map((r,i)=>`<tr><td><input type="checkbox" data-r="${i}" data-k="on" ${r.on?'checked':''} aria-label="Add"></td><td>${cell(i,'date',r.date,'date',145)}</td><td>${cell(i,'who',r.who)}</td><td>${cell(i,'name',r.name,'text',190)}</td><td>${cell(i,'qty',r.qty,'number',70)}</td>${isS?`<td>${cell(i,'sell',r.sell,'number',90)}</td>`:''}<td>${cell(i,'buy',r.buy,'number',90)}</td>${isS?`<td><input type="checkbox" data-r="${i}" data-k="ext" ${r.ext?'checked':''} aria-label="External"></td><td><select data-r="${i}" data-k="status">${opts(r.status)}</select></td>`:''}<td class="muted">${r.skip?'Circled name: not saved':r.dup?'Already saved':!byName(r.name)&&!r.ext?'Not in stock list':''}</td></tr>`).join(''),'')+'<p><button class="btn green" id="commit">Save to records</button></p>');
+  return panel('Draft: check and fix, then submit',table(['Add','Date',isS?'Customer':'Supplier','Product','Qty',...(isS?['Selling']:[]),'Buying',...(isS?['External','Status']:[]),''],rows.map((r,i)=>`<tr><td><input type="checkbox" data-r="${i}" data-k="on" ${r.on?'checked':''} aria-label="Add"></td><td>${cell(i,'date',r.date,'date',145)}</td><td>${cell(i,'who',r.who)}</td><td>${cell(i,'name',r.name,'text',190)}</td><td>${cell(i,'qty',r.qty,'number',70)}</td>${isS?`<td>${cell(i,'sell',r.sell,'number',90)}</td>`:''}<td>${cell(i,'buy',r.buy,'number',90)}</td>${isS?`<td><input type="checkbox" data-r="${i}" data-k="ext" ${r.ext?'checked':''} aria-label="External"></td><td><select data-r="${i}" data-k="status">${opts(r.status)}</select></td>`:''}<td class="muted">${r.skip?'Circled name: not saved':r.dup?'Already saved':!byName(r.name)&&!r.ext?'Not in stock list':''}</td></tr>`).join(''),'')+'<p><button class="btn green" id="commit">Submit</button> <button class="btn secondary" id="retake">Retake photo</button></p>');
 }
 async function shrink(f,turn=0){const im=await createImageBitmap(f),k=Math.min(1,1800/Math.max(im.width,im.height)),w=im.width*k,h=im.height*k,c=document.createElement('canvas');c.width=turn%180?h:w;c.height=turn%180?w:h;const x=c.getContext('2d');x.translate(c.width/2,c.height/2);x.rotate(turn*Math.PI/180);x.drawImage(im,-w/2,-h/2,w,h);return new Promise(r=>c.toBlob(r,'image/jpeg',.88))}
 async function readPhoto(kind,file,turn=0){
@@ -184,7 +233,7 @@ async function commit(kind){
   for(const r of d.rows.filter(r=>r.on&&r.name.trim()&&num(r.qty))){
     const qty=+r.qty,sell=num(r.sell),buy=num(r.buy);let it=byName(r.name),ok;
     if(kind==='sales'){
-      ok=await put('sales',{id:newId(),date:r.date,customer:r.who,name:r.name.trim(),itemId:r.ext?null:it?.id??null,ext:r.ext,qty,sell,buy:buy??(r.ext?null:it?.buy??null),status:r.status});
+      ok=await put('sales',{id:newId(),date:r.date,customer:r.who,name:r.name.trim(),itemId:r.ext?null:it?.id??null,ext:r.ext,qty,sell,buy:buy??(r.ext?null:it?.buy??null),status:r.status,paidAmt:['paid','adjust'].includes(r.status)?(sell??0)*qty:0,paidDate:['paid','adjust'].includes(r.status)?r.date:'',...(r.ext&&buy!=null?{supplier:'',buyDate:r.date,supStatus:'due',supPaid:0}:{})});
     }else{
       if(!it){it={id:newId(),name:r.name.trim(),open:0,buy,sell:null};if(!await put('items',it))break}
       else if(buy!=null&&!await put('items',{...it,buy}))break;
@@ -198,12 +247,13 @@ async function commit(kind){
 
 document.addEventListener('input',e=>{if(e.target.id==='search'){q=e.target.value;$('#stk').innerHTML=stockTable()}});
 document.addEventListener('submit',async e=>{
-  e.preventDefault();const f=e.target.id,v=id=>$('#'+id).value;
-  if(f==='fSale'){const name=v('n').trim(),ext=!!v('x'),it=byName(name);
+  e.preventDefault();
+  if(e.target.classList.contains('payform')){const f=e.target,b=f.querySelector('button');b.disabled=true;const el=f.elements;if(await pay(f.dataset.side,f.dataset.name,+el.amt.value,el.dt.value,el.kind.value,el.note.value.trim())){say('Recorded.');draw()}else b.disabled=false;return}const f=e.target.id,v=id=>$('#'+id).value;
+  if(f==='fSale'){const qn=+v('q'),spn=num(v('sp')),done=['paid','adjust'].includes(v('st')),sdone=['paid','adjust'].includes(v('ss'));const name=v('n').trim(),ext=!!v('x'),it=byName(name);
     if(!ext&&!it){say('Not in stock list. Add it there, or choose External.');return}
-    if(await put('sales',{id:newId(),date:v('d'),customer:v('c'),name,itemId:ext?null:it.id,ext,qty:+v('q'),sell:num(v('sp')),buy:num(v('bp'))??(ext?null:it.buy??null),status:v('st')})){say('Sale saved.');draw()}}
+    if(await put('sales',{id:newId(),date:v('d'),customer:v('c'),name,itemId:ext?null:it.id,ext,qty:+v('q'),sell:num(v('sp')),buy:num(v('bp'))??(ext?null:it.buy??null),status:v('st'),paidAmt:done?(spn??0)*qn:0,paidDate:done?(v('spd')||v('d')):'',...(ext?{supplier:v('sup').trim(),buyDate:v('bd')||v('d'),supStatus:v('ss'),supPaid:sdone?(num(v('bp'))??0)*qn:0,supPaidDate:sdone?(v('ssd')||v('bd')||v('d')):'',supNote:v('sn').trim()}:{})})){say('Sale saved.');draw()}}
   if(f==='fItem'){const name=v('n').trim();if(byName(name)){say('That product already exists.');return}
-    if(await put('items',{id:newId(),name,open:+v('q'),code:v('code').trim(),category:v('cat').trim(),unit:v('unit').trim()||'pcs',buy:num(v('bp')),sell:num(v('sp'))})){say('Product added.');draw()}}
+    if(await put('items',{id:newId(),name,open:+v('q'),code:v('code').trim(),category:v('cat').trim(),unit:v('unit').trim()||'pcs',buy:num(v('bp')),sell:null})){say('Product added.');draw()}}
   if(f==='fLock'){const h=await hash(v('pw'));
     if(!S.lock){if(!await put('meta',{id:'lock',h}))return;open=true}else if(S.lock.h===h)open=true;else say('Wrong password.');draw()}
 });
@@ -214,6 +264,8 @@ document.addEventListener('click',async e=>{
   else if(b.id==='all'){filt={date:'',due:false};draw()}
   else if(b.id==='due'){filt.due=!filt.due;draw()}
   else if(b.id==='lockNow'){open=false;draw()}
+  else if(b.id==='retake'){draft[page==='khata'?'sales':'bill']=null;draw()}
+  else if(b.id==='del-row'){const k=page==='khata'?'sales':'bill';draft[k].rows.splice(+b.dataset.i,1);draw()}
   else if(b.id==='turn'){const k=page==='khata'?'sales':'bill',d=draft[k];readPhoto(k,d.file,(d.turn+90)%360)}
   else if(b.id==='seed'){b.disabled=true;addSeed()}
   else if(b.id==='commit')commit(page==='khata'?'sales':'bill');
@@ -224,11 +276,13 @@ document.addEventListener('change',async e=>{
   const t=e.target,ds=t.dataset;
   if(t.id==='file'&&t.files[0])readPhoto(page==='khata'?'sales':'bill',t.files[0]);
   else if(t.id==='pd'){const k=page==='khata'?'sales':'bill';photoDate[k]=t.value||today();for(const r of draft[k]?.rows||[]){r.date=photoDate[k];r.dup=isDup(k==='sales',r);r.on=!r.dup&&!r.skip}draw()}
+  else if(t.id==='x'){$('#extf').hidden=!t.value}
   else if(t.id==='catf'){cat=t.value;draw()}
   else if(t.id==='fd'){filt.date=t.value;draw()}
   else if(t.id==='mo'){month=t.value||month;draw()}
   else if(ds.r!=null){const r=draft[page==='khata'?'sales':'bill'].rows[+ds.r];r[ds.k]=t.type==='checkbox'?t.checked:t.value}
-  else if(ds.st){const s=S.sales.find(x=>x.id===ds.st);await put('sales',{...s,status:t.value});draw()}
+  else if(ds.st){await setLine(S.sales.find(x=>x.id===ds.st),'cus',t.value);draw()}
+  else if(ds.sst){await setLine(S.sales.find(x=>x.id===ds.sst),'sup',t.value);draw()}
   else if(ds.count){const i=S.items.find(x=>x.id===ds.count),n=num(t.value);if(n!=null){await put('items',{...i,open:(+i.open||0)+n-stockOf(i)});say('Stock corrected.')}draw()}
   else if(ds.sb){const s=S.sales.find(x=>x.id===ds.sb);await put('sales',{...s,buy:num(t.value)});draw()}
   else if(ds.buy||ds.sell){const k=ds.buy?'buy':'sell',i=S.items.find(x=>x.id===(ds.buy||ds.sell));await put('items',{...i,[k]:num(t.value)});say('Price saved.')}
@@ -246,7 +300,7 @@ async function load(){
   try{
     let all=[];
     for(let from=0;;from+=1000){const part=must(await sb.from('records').select('col,id,data').order('col').order('id').range(from,from+999));all=all.concat(part);if(part.length<1000)break}
-    for(const c of ['items','buys','sales'])S[c]=all.filter(r=>r.col===c).map(r=>({...r.data,id:r.id}));
+    for(const c of ['items','buys','sales','payments'])S[c]=all.filter(r=>r.col===c).map(r=>({...r.data,id:r.id}));
     S.lock=all.find(r=>r.col==='meta'&&r.id==='lock')?.data??null;
     seeded=all.some(r=>r.col==='meta'&&r.id==='seeded');
     aiKey=all.find(r=>r.col==='meta'&&r.id==='ai')?.data.key??'';
