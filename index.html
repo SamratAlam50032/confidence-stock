@@ -36,6 +36,7 @@ input,select{height:42px}input[type=checkbox]{height:auto;width:auto}
 
 tr.rp td{background:rgba(46,125,50,.10)}tr.rd td{background:rgba(198,40,40,.08)}
 .srcbar{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:8px 0}.srcbar input{max-width:220px}
+.pop{position:fixed;inset:0;background:rgba(42,17,25,.55);display:grid;place-items:center;z-index:99;padding:16px}.pop div{background:var(--panel);color:var(--ink);border-radius:14px;padding:18px;max-width:340px;width:100%}.pop p{margin:0 0 14px;font-size:15px}.pop .acts{display:flex;gap:8px;justify-content:flex-end;padding:0;background:none}
 body{margin:0}
 #login{max-width:360px;margin:40px auto}#login .field{margin-bottom:10px}
 </style>
@@ -124,7 +125,13 @@ async function goHist(dir){
 }
 const _ael=document.addEventListener.bind(document);
 document.addEventListener=(t,f,o)=>_ael(t,['submit','click','change'].includes(t)?async e=>{begin();try{return await f(e)}finally{end()}}:f,o);
-async function put(col,row){
+function askPrice(it,p){
+  return new Promise(res=>{const o=document.createElement('div');o.className='pop';o.innerHTML=`<div role="dialog"><p>Update buying price of <strong>${esc(it.name)}</strong> from <strong>${it.buy}</strong> to <strong>${p}</strong>?</p><div class="acts"><button class="btn secondary" data-a="0">Not now</button><button class="btn" data-a="1">OK</button></div></div>`;
+    o.addEventListener('click',e=>{const b=e.target.closest('button');if(!b)return;o.remove();res(b.dataset.a==='1')});document.body.appendChild(o)});
+}
+let pend=0,lastPut=0;
+async function put(col,row){pend++;try{return await put0(col,row)}finally{pend--;lastPut=Date.now()}}
+async function put0(col,row){
   const {id,...data}=row;const before=col==='meta'?null:S[col].find(x=>x.id===id);const was=before?{...before}:null;
   try{
     if(db)await db.doc(col+'/'+id).set(data);
@@ -291,10 +298,11 @@ async function commit(kind){
   for(const r of d.rows.filter(r=>r.on&&r.name.trim()&&num(r.qty))){
     const qty=+r.qty,sell=num(r.sell),buy=num(r.buy);let it=byName(r.name),ok;
     if(kind==='sales'){
+      if(!r.ext&&it&&buy!=null&&it.buy!=null&&buy!==it.buy&&await askPrice(it,buy)){const n=withBuy(it,buy);if(await put('items',n))it=n}
       ok=await put('sales',{id:newId(),date:r.date,customer:r.who,name:r.name.trim(),itemId:r.ext?null:it?.id??null,ext:r.ext,qty,sell,buy:buy??(r.ext?null:it?.buy??null),status:r.status,paidAmt:['paid','adjust'].includes(r.status)?(sell??0)*qty:0,paidDate:['paid','adjust'].includes(r.status)?r.date:'',...(r.ext?{supplier:(r.src||'').trim(),buyDate:r.date,supStatus:'due',supPaid:0}:{})});
     }else{
       if(!it){it=withBuy({id:newId(),name:r.name.trim(),open:0,buy:null,sell:null},buy);if(!await put('items',it))break}
-      else if(buy!=null&&buy!==it.buy){const n=withBuy(it,buy);if(!await put('items',n))break;it=n}
+      else if(buy!=null&&(it.buy==null||buy!==it.buy)&&(it.buy==null||await askPrice(it,buy))){const n=withBuy(it,buy);if(!await put('items',n))break;it=n}
       ok=await put('buys',{id:newId(),date:r.date,supplier:r.who,name:it.name,itemId:it.id,qty,buy});
     }
     if(!ok)break;r.on=false;r.dup=true;
@@ -309,6 +317,7 @@ document.addEventListener('submit',async e=>{
   if(e.target.classList.contains('payform')){const f=e.target,b=f.querySelector('button');b.disabled=true;const el=f.elements;if(await pay(f.dataset.side,f.dataset.name,+el.amt.value,el.dt.value,el.kind.value,el.note.value.trim())){say('Recorded.');draw()}else b.disabled=false;return}const f=e.target.id,v=id=>$('#'+id).value;
   if(f==='fSale'){const qn=+v('q'),spn=num(v('sp')),done=['paid','adjust'].includes(v('st')),sdone=['paid','adjust'].includes(v('ss'));const name=v('n').trim(),ext=!!v('x'),it=byName(name);
     if(!ext&&!it){say('Not in stock list. Add it there, or choose External.');return}
+    const nb=num(v('bp'));if(!ext&&it&&nb!=null&&it.buy!=null&&nb!==it.buy&&await askPrice(it,nb)){const n=withBuy(it,nb);await put('items',n)}
     if(await put('sales',{id:newId(),date:v('d'),customer:v('c'),name,itemId:ext?null:it.id,ext,qty:+v('q'),sell:num(v('sp')),buy:num(v('bp'))??(ext?null:it.buy??null),status:v('st'),paidAmt:done?(spn??0)*qn:0,paidDate:done?(v('spd')||v('d')):'',...(ext?{supplier:v('sup').trim(),buyDate:v('bd')||v('d'),supStatus:v('ss'),supPaid:sdone?(num(v('bp'))??0)*qn:0,supPaidDate:sdone?(v('ssd')||v('bd')||v('d')):'',supNote:v('sn').trim()}:{})})){say('Sale saved.');draw()}}
   if(f==='fItem'){const name=v('n').trim();if(byName(name)){say('That product already exists.');return}
     if(await put('items',{id:newId(),name,open:+v('q'),code:v('code').trim(),category:v('cat').trim(),unit:v('unit').trim()||'pcs',buy:null,sell:null,...(num(v('bp'))!=null?{buy:num(v('bp')),bh:[{m:'0000-00',p:num(v('bp'))}]}:{})})){say('Product added.');draw()}}
@@ -361,6 +370,7 @@ function makeDb(){
     delete:async()=>must(await sb.from('records').delete().match({col,id}))}}};
 }
 async function load(){
+  if(pend>0||Date.now()-lastPut<4000)return;
   try{
     let all=[];
     for(let from=0;;from+=1000){const part=must(await sb.from('records').select('col,id,data').order('col').order('id').range(from,from+999));all=all.concat(part);if(part.length<1000)break}
