@@ -273,13 +273,33 @@ async function addSeed(){
 }
 let seeded=false;
 let renId=null,renVal='',renAl='',mergeId=null,mergeVal='';
+async function mergeItems(A,B){
+  const Bn={...B,open:(+B.open||0)+(+A.open||0),alias:[...new Set([...(B.alias||[]),A.name,...(A.alias||[])])].filter(x=>nz(x)!==nz(B.name))};
+  if(B.buy==null&&A.buy!=null){Bn.buy=A.buy;Bn.bh=A.bh}
+  if(!await put('items',Bn))return false;
+  for(const x of S.sales.filter(x=>x.itemId===A.id))await put('sales',{...x,itemId:B.id});
+  for(const x of S.buys.filter(x=>x.itemId===A.id))await put('buys',{...x,itemId:B.id});
+  for(const x of orphanSales())await put('sales',{...x,itemId:byName(x.name).id});
+  await drop('items',A.id);if(A.id.startsWith('web-')&&!removed.includes(A.id)){removed.push(A.id);await put('meta',{id:'removed',ids:removed})}
+  return true;
+}
+function dupPairs(){
+  const info=S.items.map(i=>({i,t:new Set(qtok([i.name,...(i.alias||[])].join(' '))),tn:new Set(qtok(i.name)),c:codesOf([i.name,i.code,...(i.alias||[])].join(' '))}));
+  const out=[];
+  for(const a of info){
+    const c=info.filter(b=>b.i.id!==a.i.id&&b.tn.size>a.tn.size&&((a.tn.size>=2&&[...a.tn].every(x=>b.t.has(x)))||(a.c.length&&a.c.some(x=>b.c.includes(x)))));
+    if(c.length===1)out.push({A:a.i,B:c[0].i})
+  }
+  return out;
+}
+let dupOpen=false,dupSel=new Set();
 const orphanSales=()=>S.sales.filter(x=>!x.ext&&(!x.itemId||!S.items.some(i=>i.id===x.itemId))&&byName(x.name));
 function stockRows(){
   return S.items.filter(i=>(!cat||i.category===cat)&&[i.name,i.code,i.category].join(' ').toLowerCase().includes(q.toLowerCase())).sort((a,b)=>a.name.localeCompare(b.name,undefined,{numeric:true})).map(i=>{const n=stockOf(i);return `<tr><td style="white-space:normal"><div style="width:${renId===i.id?240:120}px;word-break:break-word">${mergeId===i.id?`<div class="muted" style="font-size:12px">Merge <strong>${esc(i.name)}</strong> into the product below. Its stock, sales and bills move there, and this name becomes a short name of it.</div><input id="mt" list="names" value="${esc(mergeVal)}" placeholder="Type the product to keep" style="width:100%;box-sizing:border-box;margin-top:4px" aria-label="Product to keep"><div style="display:flex;gap:6px;margin-top:4px"><button class="btn small" data-mgdo="${i.id}">Merge</button><button class="btn secondary small" data-mgx="1">Cancel</button></div>`:''}${renId===i.id?`<textarea id="rn" rows="4" style="width:100%;box-sizing:border-box" aria-label="Product name">${esc(renVal)}</textarea><input id="ra" placeholder="Khata short names, comma separated" value="${esc(renAl)}" style="width:100%;box-sizing:border-box;margin-top:4px" aria-label="Khata short names"><div style="display:flex;gap:6px;margin-top:4px"><button class="btn small" data-rensave="${i.id}">Save</button><button class="btn secondary small" data-rencancel="1">Cancel</button></div>`:`<strong>${esc(i.name)}</strong>`}<div class="muted" style="font-size:11px">${esc([i.code,i.category].filter(Boolean).join(' · '))}</div><button class="btn secondary small" style="padding:2px 8px;margin-top:4px" data-ren="${i.id}">Edit name</button> <button class="btn secondary small" style="padding:2px 8px;margin-top:4px" data-mg="${i.id}">Merge</button> <button class="btn danger small" style="padding:2px 8px;margin-top:4px" data-del="items:${i.id}">Delete</button></div></td><td><input type="number" min="0" inputmode="numeric" style="width:62px;padding:4px" data-count="${i.id}" value="${n}" aria-label="Current stock"></td><td><input type="number" min="0" inputmode="numeric" style="width:72px;padding:4px" data-buy="${i.id}" value="${i.buy??''}" aria-label="Buying price"></td></tr>`}).join('')||'<tr><td colspan="3" class="empty">No products found.</td></tr>';
 }
 const stockTable=()=>`<table><tr>${['Product','Stock','Buying'].map(h=>`<th>${h}</th>`).join('')}</tr>${stockRows()}</table>`;
 function vStock(){
-  $('#main').innerHTML=(missing().length?`<div class="note" style="margin:0 0 14px">${missing().length} items from your website are not in the stock list yet (chemicals left out, each size separate). <button class="btn small" id="seed">Add them</button></div>`:'')+(orphanSales().length?`<div class="note" style="margin:0 0 10px">${orphanSales().length} sale(s) match a product in your stock but are not linked, so they did not reduce the stock. <button class="btn small" id="linkOld">Link them</button></div>`:'')+(removed.length?`<p class="muted" style="margin:0 0 10px">You deleted ${removed.length} website items earlier. <button class="btn secondary small" id="restoreRm">Bring them back</button></p>`:'')+panel('Add product',`<form id="fItem" class="formgrid"><div class="field"><label for="n">Product name</label><input id="n" required></div><div class="field"><label for="code">Code</label><input id="code"></div><div class="field"><label for="cat">Category</label><input id="cat"></div><div class="field"><label for="unit">Unit</label><input id="unit" value="pcs"></div><div class="field"><label for="q">Current stock</label><input id="q" type="number" min="0" step="any" required></div><div class="field"><label for="bp">Buying price</label><input id="bp" type="number" min="0" step="any"></div><button class="btn">+ Add product</button></form>`)
+  $('#main').innerHTML=(missing().length?`<div class="note" style="margin:0 0 14px">${missing().length} items from your website are not in the stock list yet (chemicals left out, each size separate). <button class="btn small" id="seed">Add them</button></div>`:'')+(dupPairs().length?`<div class="note" style="margin:0 0 10px">${dupPairs().length} product(s) look like duplicates (short name and long name). <button class="btn small" id="dupGo">${dupOpen?'Hide':'Review'}</button>${dupOpen?`<div style="margin-top:8px">${dupPairs().map(p=>`<label style="display:flex;gap:10px;align-items:flex-start;margin:8px 0"><input type="checkbox" data-dp="${p.A.id}" ${dupSel.has(p.A.id)?'checked':''}><span><strong>${esc(p.A.name)}</strong> (stock ${stockOf(p.A)}) <span class="muted">→ goes into</span> <strong>${esc(p.B.name)}</strong> (stock ${stockOf(p.B)})</span></label>`).join('')}<button class="btn green small" id="dupDo">Merge ticked</button></div>`:''}</div>`:'')+(orphanSales().length?`<div class="note" style="margin:0 0 10px">${orphanSales().length} sale(s) match a product in your stock but are not linked, so they did not reduce the stock. <button class="btn small" id="linkOld">Link them</button></div>`:'')+(removed.length?`<p class="muted" style="margin:0 0 10px">You deleted ${removed.length} website items earlier. <button class="btn secondary small" id="restoreRm">Bring them back</button></p>`:'')+panel('Add product',`<form id="fItem" class="formgrid"><div class="field"><label for="n">Product name</label><input id="n" required></div><div class="field"><label for="code">Code</label><input id="code"></div><div class="field"><label for="cat">Category</label><input id="cat"></div><div class="field"><label for="unit">Unit</label><input id="unit" value="pcs"></div><div class="field"><label for="q">Current stock</label><input id="q" type="number" min="0" step="any" required></div><div class="field"><label for="bp">Buying price</label><input id="bp" type="number" min="0" step="any"></div><button class="btn">+ Add product</button></form>`)
   +panel('Product stock',`<div class="toolbar"><input id="search" placeholder="Search name or code" value="${esc(q)}" aria-label="Search"><select id="catf" aria-label="Category" style="max-width:170px"><option value="">All categories</option>${[...new Set(S.items.map(i=>i.category).filter(Boolean))].sort().map(c=>`<option ${c===cat?'selected':''}>${esc(c)}</option>`).join('')}</select></div><div class="tablewrap" id="stk">${stockTable()}</div><p class="muted">To see buying prices, unlock Monthly Report first.</p>`);
 }
 async function hash(t){const b=await crypto.subtle.digest('SHA-256',new TextEncoder().encode('cs:'+t));return [...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,'0')).join('')}
@@ -486,13 +506,7 @@ document.addEventListener('click',async e=>{
   else if(b.dataset.mgdo){const A=S.items.find(x=>x.id===b.dataset.mgdo),B=byName(mergeVal);
     if(!A)return;if(!B||B.id===A.id){say('Type the exact name of the other product (pick it from the list).');return}
     b.disabled=true;
-    const Bn={...B,open:(+B.open||0)+(+A.open||0),alias:[...new Set([...(B.alias||[]),A.name,...(A.alias||[])])].filter(x=>nz(x)!==nz(B.name))};
-    if(B.buy==null&&A.buy!=null){Bn.buy=A.buy;Bn.bh=A.bh}
-    if(!await put('items',Bn)){b.disabled=false;return}
-    for(const x of S.sales.filter(x=>x.itemId===A.id))await put('sales',{...x,itemId:B.id});
-    for(const x of S.buys.filter(x=>x.itemId===A.id))await put('buys',{...x,itemId:B.id});
-    for(const x of orphanSales())await put('sales',{...x,itemId:byName(x.name).id});
-    await drop('items',A.id);if(A.id.startsWith('web-')&&!removed.includes(A.id)){removed.push(A.id);await put('meta',{id:'removed',ids:removed})}
+    if(!await mergeItems(A,B)){b.disabled=false;return}
     mergeId=null;say('Merged into '+B.name+'.');draw()}
   else if(b.dataset.rencancel){renId=null;draw()}
   else if(b.dataset.rensave){const i=S.items.find(x=>x.id===b.dataset.rensave),nn=renVal.replace(/\s+/g,' ').trim();if(!i)return;
@@ -516,6 +530,8 @@ document.addEventListener('click',async e=>{
   else if(b.id==='bulkSet'){const k='sales',nm=$('#bulkSrc').value.trim();if(!nm){say('Type the company name first.');return}const rs=(draft[k]?.rows||[]).filter(r=>r.ext&&r.sel);if(!rs.length){say('Tick the external lines first.');return}rs.forEach(r=>{r.src=nm;r.sel=false});draw()}
   else if(b.id==='assign'){const nm=$('#uname').value.trim();if(!nm){say('Type the company name first.');return}if(!selU.size){say('Tick the items first.');return}b.disabled=true;for(const id of [...selU]){const x=S.sales.find(y=>y.id===id);if(x)await put('sales',{...x,supplier:nm,buyDate:x.buyDate||x.date,supStatus:x.supStatus||'due',supPaid:x.supPaid||0})}selU=new Set();say('Added to '+nm+'.');draw()}
   else if(b.classList.contains('payall')){const f=b.closest('form'),el=f.elements;b.disabled=true;if(await pay(f.dataset.side,f.dataset.name,+b.dataset.due,el.dt.value||today(),el.kind.value,el.note.value.trim()||'Paid all')){say('All paid.');draw()}else b.disabled=false}
+  else if(b.id==='dupGo'){dupOpen=!dupOpen;if(dupOpen)dupSel=new Set(dupPairs().map(p=>p.A.id));draw()}
+  else if(b.id==='dupDo'){const ps=dupPairs().filter(p=>dupSel.has(p.A.id));if(!ps.length){say('Tick at least one.');return}b.disabled=true;let n=0;for(const p of ps){const A=S.items.find(x=>x.id===p.A.id),B=S.items.find(x=>x.id===p.B.id);if(A&&B&&A.id!==B.id&&await mergeItems(A,B))n++}dupSel=new Set();dupOpen=false;say(n+' product(s) merged.');draw()}
   else if(b.id==='linkOld'){b.disabled=true;const l=orphanSales();for(const x of l){const it=byName(x.name);await put('sales',{...x,itemId:it.id})}say(l.length+' sale(s) linked. Stock updated.');draw()}
   else if(b.id==='restoreRm'){removed=[];await put('meta',{id:'removed',ids:[]});say('Restored. Press Add them.');draw()}
   else if(b.id==='seed'){b.disabled=true;addSeed()}
@@ -536,6 +552,7 @@ document.addEventListener('change',async e=>{
   else if(ds.bst){const x=S.buys.find(y=>y.id===ds.bst);if(x){await put('buys',{...x,status:t.value,paidDate:t.value==='paid'?today():''});draw()}}
   else if(ds.ball){const on=t.checked;document.querySelectorAll('[data-ub]').forEach(c=>{c.checked=on;on?selB.add(c.dataset.ub):selB.delete(c.dataset.ub)});document.querySelectorAll('[data-ball]').forEach(c=>c.checked=on)}
   else if(ds.uall){const on=t.checked;document.querySelectorAll('[data-u]').forEach(c=>{c.checked=on;on?selU.add(c.dataset.u):selU.delete(c.dataset.u)})}
+  else if(ds.dp){t.checked?dupSel.add(ds.dp):dupSel.delete(ds.dp)}
   else if(ds.ub){t.checked?selB.add(ds.ub):selB.delete(ds.ub)}
   else if(ds.bbuy){const x=S.buys.find(y=>y.id===ds.bbuy);if(x){await put('buys',{...x,buy:num(t.value)});draw()}}
   else if(ds.bpd){const x=S.buys.find(y=>y.id===ds.bpd);if(x&&t.value){await put('buys',{...x,paidDate:t.value});say('Paid date saved.')}}
