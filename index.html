@@ -382,10 +382,10 @@ async function shrink(f,turn=0){const im=await createImageBitmap(f),k=Math.min(1
 const pics={sales:[],bill:[]};
 async function readOne(kind,file,turn){
   let last;
-  for(const add of [0,90,270,180]){
+  for(const add of [0,90,270]){
     rotTry=add;
     try{const r=await readOne1(kind,file,(turn+add)%360);if(r.length)return r;last={detail:'No lines found'}}
-    catch(e){if(e&&[429,400,403,401].includes(e.status))throw e;last=e||{detail:'No lines found'}}
+    catch(e){if(!e||e.status!==undefined||/Took too long/.test(e.detail||''))throw e;last=e}
   }
   throw last;
 }
@@ -411,8 +411,9 @@ async function readAll(kind){
   const isS=kind==='sales',list=pics[kind].slice();if(!list.length)return;
   const d=draft[kind]={busy:true,rows:null,err:'',urls:list.map(p=>p.url)};draw();
   const rows=[],bad=[],t0=Date.now();let at=1;
-  const tick=setInterval(()=>{const e=$('#rdt');if(e)e.textContent='Reading photo '+at+' of '+list.length+'… '+Math.round((Date.now()-t0)/1000)+'s'+(rotTry?' (trying the photo turned '+rotTry+'°)':'')},1000);
-  for(let i=0;i<list.length;i++){at=i+1;try{const rs=await readOne(kind,list[i].file,list[i].turn);if(!isS){const f=rs.find(r=>r.who)?.who||'';let w=f;for(const r of rs){if(r.who)w=r.who;else r.who=w}}rows.push(...rs)}catch(e){bad.push('Photo '+(i+1)+': '+errText(e))}}
+  const tick=setInterval(()=>{const e=$('#rdt');if(e)e.textContent='Read '+(at-1<0?0:at-1)+' of '+list.length+' photos… '+Math.round((Date.now()-t0)/1000)+'s'+(rotTry?' (trying the photo turned '+rotTry+'°)':'')},1000);
+  let done=0;const out=await Promise.all(list.map(async(p,i)=>{try{const rs=await readOne(kind,p.file,p.turn);if(!isS){const f=rs.find(r=>r.who)?.who||'';let w=f;for(const r of rs){if(r.who)w=r.who;else r.who=w}}return rs}catch(e){bad.push('Photo '+(i+1)+': '+errText(e));return []}finally{done++;at=done+1}}));
+  out.forEach(rs=>rows.push(...rs));
   clearInterval(tick);
   d.rows=rows.length?rows:null;d.err=bad.join(' | ')||(rows.length?'':'Nothing could be read.');d.busy=false;
   if(rows.length)pics[kind]=[];
@@ -568,7 +569,7 @@ const reader={async json(prompt,{images}){
   const mk=()=>JSON.stringify({contents:[{parts:[{text:prompt},{inline_data:{mime_type:'image/jpeg',data:b64}}]}],generationConfig:{responseMimeType:'application/json',maxOutputTokens:8192,...(thinkOk?{thinkingConfig:{thinkingBudget:0}}:{})}});
   let body=mk();
   const api='https://generativelanguage.googleapis.com/v1beta/';
-  const call=async model=>{const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),90000);try{let r=await fetch(`${api}models/${model}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':aiKey},body,signal:ac.signal});if(r.status===400&&thinkOk){thinkOk=false;body=mk();r=await fetch(`${api}models/${model}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':aiKey},body,signal:ac.signal})}return r}catch(e){throw {status:0,detail:e.name==='AbortError'?'Took too long (90s). Try again.':String(e.message||e)}}finally{clearTimeout(tm)}};
+  const call=async model=>{const ac=new AbortController(),tm=setTimeout(()=>ac.abort(),60000);try{let r=await fetch(`${api}models/${model}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':aiKey},body,signal:ac.signal});if(r.status===400&&thinkOk){thinkOk=false;body=mk();r=await fetch(`${api}models/${model}:generateContent`,{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':aiKey},body,signal:ac.signal})}return r}catch(e){throw {status:0,detail:e.name==='AbortError'?'Took too long (60s). Try again, or use a smaller/clearer photo.':String(e.message||e)}}finally{clearTimeout(tm)}};
   let res;
   for(const model of [goodModel,'gemini-3.8-flash','gemini-flash-latest','gemini-3.5-flash-lite'].filter((m,i,a)=>m&&a.indexOf(m)===i)){
     res=await call(model);
