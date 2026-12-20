@@ -345,6 +345,7 @@ function vPhoto(kind){
 }
 const supNames=(kind)=>[...new Set((kind==='bill'?S.buys:S.sales).map(x=>String(x.supplier||'').trim()).filter(Boolean))];
 function bestCand(name){
+  {const c=byCode(name);if(c)return c}
   const tq=new Set(qtok(name));let best=null,bl=0,tie=false;
   for(const i of S.items){for(const nm of [i.name,...(i.alias||[])]){const t=[...new Set(qtok(nm))];if(t.length<2||!t.every(x=>tq.has(x)))continue;
     if(t.length>bl){best=i;bl=t.length;tie=false}else if(t.length===bl&&best&&best.id!==i.id)tie=true}}
@@ -363,10 +364,13 @@ function extMark(n){
   return {name:t,ext};
 }
 const toks=t=>String(t||'').toLowerCase().replace(/[^a-z0-9\u0980-\u09ff ]+/g,' ').split(/\s+/).filter(w=>w.length>1||/\d/.test(w));
+const codesOf=t=>[...new Set((String(t||'').match(/\b[A-Za-z]{2,4}\s?\d{2,5}(?:-\d+)?[A-Za-z]{0,3}\b/g)||[]).map(c=>c.replace(/\s+/g,'').toUpperCase()).filter(c=>!/^(PH|ML|MG|MM|CM)\d/.test(c)))];
+const byCode=t=>{const cs=codesOf(t);if(!cs.length)return null;const hit=new Map();for(const c of cs)for(const i of S.items)if(codesOf([i.name,i.code,...(i.alias||[])].join(' ')).includes(c))hit.set(i.id,i);return hit.size===1?[...hit.values()][0]:null};
 const SYN={mid:'medium',med:'medium',gram:'gm',gr:'gm',ltr:'l',litre:'l',liter:'l'};
 const qtok=t=>toks(t).map(w=>SYN[w]||w);
 function fuzzy(n){
   if(!n||byName(n))return n;
+  {const c=byCode(n);if(c)return c.name}
   const q=[...new Set(qtok(n))];if(!q.length)return n;
   const sc=S.items.map(i=>{
     let best={cov:0,w:0};
@@ -395,7 +399,7 @@ async function readOne1(kind,file,turn){
   const isS=kind==='sales',img=await shrink(file,turn);
 {
     const prompt=`This is a photo of a ${isS?'handwritten daily SALES ledger page':'purchase bill from a supplier'} of a lab instrument and chemical shop in Bangladesh. Text may be Bangla, English or mixed, digits may be Bangla.
-${isS?`Page layout: the customer or shop NAME is written as a heading (usually centered), and the product lines are written under it. Each line looks like "01 Pc Family Ph Meter, 98107" then a number on the far right. The first number is the QUANTITY ("01 Pc", "02 Box", "x 3"). The number on the far right is the LINE TOTAL price for that whole line, not the unit price. A size such as "250 ml" or "500 gm" is part of the product name, not the quantity. A small code number in the middle is a product code, ignore it. A red "Paid" stamp or the word Paid beside a line means that line is paid.`:''}
+${isS?`Page layout: the customer or shop NAME is written as a heading (usually centered), and the product lines are written under it. Each line looks like "01 Pc Family Ph Meter, 98107" then a number on the far right. The first number is the QUANTITY ("01 Pc", "02 Box", "x 3"). The number on the far right is the LINE TOTAL price for that whole line, not the unit price. A size such as "250 ml" or "500 gm" is part of the product name, not the quantity. A small plain number in the middle is a line code, ignore it, but KEEP any model code made of letters and digits (like HI98107 or HI727-11) as part of the product name. A red "Paid" stamp or the word Paid beside a line means that line is paid.`:''}
 ${isS?'':`Bill layout: this may be a challan or invoice printed by the supplier, with columns like SL, Model, Description, Qty and maybe prices. The photo may be rotated sideways or upside down, read it in whatever direction the text runs. The SUPPLIER is the company that issued the bill (its logo or letterhead at the top, e.g. a company name), NOT the company written after the word "To" (that is the shop that receives the goods). The product name is the model code plus the short description, with the brand if it is shown (for example "Hanna HI3834 Iron test kit 50 tests"). Use the Qty column for qty. If no prices are printed, use null for total and buy. The date may be written like DT.19.12.2026.`}
 Return ONLY a JSON array, one object per product line: {"date":"YYYY-MM-DD or empty","who":"${isS?'customer or shop name (the heading above the line)':'supplier name'}","name":"product name without the quantity","qty":number,${isS?'"total":line total price written on the right or null,"sell":unit selling price or null,"buy":unit buying price if written else null,"ext":true only if the line is marked as external (ANY of these four beside the product name, at its start or end: a star * or ★; a star with a circle drawn around it; handwritten capital letters such as EXT, EX or EO; those capital letters with a circle around them. A plain circle beside the product also counts. Keep the star or letters in the name text),"skip":true only if the customer or shop NAME heading itself has a circle drawn around it (apply to every line under that name),"status":"paid" if marked paid, "return" if marked returned, "adjust" if marked adjust, else "due"':'"total":line total or null,"buy":unit buying price or null'}}.
 Dates are day/month/year. Today is ${today()}. Never guess unreadable values; use null. Keep every line, do not merge lines.
