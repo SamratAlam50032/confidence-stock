@@ -75,7 +75,7 @@ const buyAt=(it,month)=>{const h=(it.bh||[]).filter(x=>x.m<=month).sort((a,b)=>a
 const withBuy=(it,p)=>{
   if(p==null)return {...it,buy:null};
   if(p===it.buy&&(it.bh||[]).length)return it;
-  const m=today().slice(0,7);let bh=(it.bh||[]).map(x=>({...x}));
+  const m=today();let bh=(it.bh||[]).map(x=>({...x}));
   if(!bh.length&&it.buy!=null&&it.buy!==p)bh=[{m:'0000-00',p:it.buy}];
   if(!bh.length)bh=[{m:'0000-00',p}];
   else{const e=bh.find(x=>x.m===m);if(e)e.p=p;else bh.push({m,p})}
@@ -309,7 +309,7 @@ function hStats(mo){
   const by={},g=n=>by[n]??={u:0,sales:0,profit:0,bq:0,bamt:0};
   for(const s of S.sales.filter(x=>x.date.startsWith(mo)&&x.status!=='return'&&isH(x))){const r=g(s.name);r.u+=s.qty;r.sales+=(s.sell??0)*s.qty}
   for(const s of S.sales.filter(x=>['paid','adjust'].includes(x.status)&&(x.paidDate||x.date).startsWith(mo)&&isH(x)&&x.sell!=null)){
-    const it=s.ext?null:S.items.find(x=>x.id===s.itemId),b=(it?buyAt(it,mo):null)??s.buy;if(b==null)continue;g(s.name).profit+=(s.sell-b)*s.qty}
+    const it=s.ext?null:S.items.find(x=>x.id===s.itemId),b=(it?buyAt(it,s.paidDate||s.date):null)??s.buy;if(b==null)continue;g(s.name).profit+=(s.sell-b)*s.qty}
   for(const b of S.buys.filter(x=>x.date.startsWith(mo))){const it=S.items.find(x=>x.id===b.itemId);if(!(it?(it.category==='Hanna'||/hanna/i.test(it.name)):/hanna/i.test(b.name)))continue;const r=g(b.name);r.bq+=b.qty;r.bamt+=(b.buy??0)*b.qty}
   const t={u:0,sales:0,profit:0,bq:0,bamt:0};for(const r of Object.values(by))for(const k in t)t[k]+=r[k];
   return {by,t};
@@ -337,7 +337,7 @@ function moneyHtml(){
   for(const s of m){if(s.sell==null){miss++;continue}total+=s.sell*s.qty;due+=dueOf(s)}
   for(const s of S.sales.filter(s=>['paid','adjust'].includes(s.status)&&(s.paidDate||s.date).startsWith(month))){
     if(s.sell==null)continue;
-    const it=s.ext?null:S.items.find(x=>x.id===s.itemId),b=(it?buyAt(it,month):null)??s.buy;
+    const it=s.ext?null:S.items.find(x=>x.id===s.itemId),b=(it?buyAt(it,s.paidDate||s.date):null)??s.buy;
     if(b==null){miss++;continue}
     const g=(s.sell-b)*s.qty;profit+=g;pp[s.name]=(pp[s.name]??0)+g}
   const by={};for(const s of all){const r=by[s.name]??={own:0,ext:0,ret:0};if(s.status==='return')r.ret+=s.qty;else r[s.ext?'ext':'own']+=s.qty}
