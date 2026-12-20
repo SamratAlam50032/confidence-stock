@@ -234,11 +234,11 @@ function vExternal(){
   const su=parties('sup'),L=S.sales.filter(x=>x.ext&&x.status!=='return'),T=l=>l.reduce((t,x)=>t+tot(x,'sup'),0),D=l=>l.reduce((t,x)=>t+dueOf(x,'sup'),0);
   const isPaid=x=>['paid','adjust'].includes(stOf(x,'sup')),
     list=L.filter(x=>extF==='all'||(extF==='due'?dueOf(x,'sup')>0:isPaid(x))).sort((a,b)=>b.date.localeCompare(a.date));
-  const rows=list.map(x=>{const nm=String(x.supplier||'').trim(),dd=dueOf(x,'sup')>0;return `<tr class="${isPaid(x)?'rp':'rd'}"><td>${x.buyDate||x.date}</td><td>${nm?esc(nm):'<span style="color:var(--red)">No source</span>'}</td><td style="white-space:normal">${esc(x.name)}</td><td>${x.qty}</td><td>${tot(x,'sup')?tk(tot(x,'sup')):'<span class="muted">set price</span>'}</td><td>${isPaid(x)?`<input type="date" data-ppd="sup:${x.id}" value="${x.supPaidDate||''}" style="padding:4px" aria-label="Paid on">`:'—'}</td><td><select class="s-${stOf(x,'sup')}" data-sst="${x.id}" aria-label="Status">${opts(stOf(x,'sup'))}</select></td></tr>`}).join('');
+  const rows=list.map(x=>{const nm=String(x.supplier||'').trim(),dd=dueOf(x,'sup')>0;return `<tr class="${isPaid(x)?'rp':'rd'}"><td>${x.buyDate||x.date}</td><td>${nm?esc(nm):'<span style="color:var(--red)">No source</span>'}</td><td style="white-space:normal">${esc(x.name)}</td><td>${x.qty}</td><td>${tot(x,'sup')?tk(tot(x,'sup')):'<span class="muted">set price</span>'}</td><td>${isPaid(x)?`<input type="date" data-ppd="sup:${x.id}" value="${x.supPaidDate||''}" style="padding:4px" aria-label="Paid on">`:'—'}</td><td><select class="s-${stOf(x,'sup')}" data-sst="${x.id}" aria-label="Status">${opts(stOf(x,'sup'))}</select></td><td><button class="btn secondary small" data-edit="${x.id}" data-goedit="1">Edit</button></td></tr>`}).join('');
   const fb=(k,t)=>`<button class="btn ${extF===k?'':'secondary'} small" data-extf="${k}">${t}</button>`;
   $('#main').innerHTML=`<p class="muted" style="margin:0 0 10px">Products bought from another shop or person and sold straight to a customer. They never touch your stock. Supplier bills for your own stock are in Dues.</p><div class="grid">${card('External items',L.length,tk(T(L))+' bought')}${card('Unpaid to sources',tk(D(L)),L.filter(x=>dueOf(x,'sup')>0).length+' items')}${card('Paid',tk(T(L)-D(L)),L.filter(isPaid).length+' items')}</div>`
   +unassigned()
-  +panel('All external items',`<div class="srcbar">${fb('all','All')}${fb('due','Unpaid')}${fb('paid','Paid')}</div>`+table(['Bought','Company','Product','Qty','Buying total','Paid on','Status'],rows,'No external items here.'))
+  +panel('All external items',`<div class="srcbar">${fb('all','All')}${fb('due','Unpaid')}${fb('paid','Paid')}</div>`+table(['Bought','Company','Product','Qty','Buying total','Paid on','Status',''],rows,'No external items here.'))
   +`<h2 style="margin:18px 0 10px">By company</h2>`+(su.map(p=>partyPanel('sup',p)).join('')||'<div class="panel"><p class="muted">No company yet. Set a source on the external items above.</p></div>');
 }
 function saleRows(){
@@ -283,11 +283,16 @@ async function mergeItems(A,B){
   await drop('items',A.id);if(A.id.startsWith('web-')&&!removed.includes(A.id)){removed.push(A.id);await put('meta',{id:'removed',ids:removed})}
   return true;
 }
+const DIFFW=new Set('with without light led no non small medium large big mini low mid high range digital analog analogue manual pack set pair black white red blue green yellow plain graduated frosted amber clear narrow wide short long tall flat round conical standard premium plus pro lite'.split(' '));
+function sameKind(a,b){
+  const ex=[...b.tn].filter(w=>!a.tn.has(w));
+  return !ex.some(w=>DIFFW.has(w)||/^\d/.test(w))&&![...a.tn].some(w=>DIFFW.has(w)&&!b.tn.has(w));
+}
 function dupPairs(){
   const info=S.items.map(i=>({i,t:new Set(qtok([i.name,...(i.alias||[])].join(' '))),tn:new Set(qtok(i.name)),c:codesOf([i.name,i.code,...(i.alias||[])].join(' '))}));
   const out=[];
   for(const a of info){
-    const c=info.filter(b=>b.i.id!==a.i.id&&b.tn.size>a.tn.size&&((a.tn.size>=2&&[...a.tn].every(x=>b.t.has(x)))||(a.c.length&&a.c.some(x=>b.c.includes(x)))));
+    const c=info.filter(b=>b.i.id!==a.i.id&&b.tn.size>a.tn.size&&sameKind(a,b)&&((a.tn.size>=2&&[...a.tn].every(x=>b.t.has(x)))||(a.c.length&&a.c.some(x=>b.c.includes(x)))));
     if(c.length===1)out.push({A:a.i,B:c[0].i})
   }
   return out;
@@ -524,7 +529,7 @@ document.addEventListener('click',async e=>{
     renId=null;draw()}
   else if(b.dataset.go){const i=S.items.find(x=>x.id===b.dataset.go);if(i){q=i.name;cat='';page='stock';draw();window.scrollTo(0,0)}}
   else if(b.dataset.rmp){if(b.dataset.sure){const i=b.dataset.rmp.indexOf(':'),sd=b.dataset.rmp.slice(0,i),k=b.dataset.rmp.slice(i+1);b.disabled=true;for(const y of S.payments.filter(y=>y.side===sd&&y.key===k))await drop('payments',y.id);say('Removed from the list.');draw()}else{b.dataset.sure=1;b.textContent='Tap again to remove'}}
-  else if(b.dataset.edit){editId=b.dataset.edit;draw();window.scrollTo(0,0)}
+  else if(b.dataset.edit){editId=b.dataset.edit;if(b.dataset.goedit)page='sales';draw();window.scrollTo(0,0)}
   else if(b.id==='cancelEdit'){editId=null;draw()}
   else if(b.id==='basgTop'||b.dataset.basg!=null){const nm=b.dataset.basg!=null?b.dataset.basg:$('#bname').value.trim();if(!nm){say('Type the company name first.');return}if(!selB.size){say('Tick the products first.');return}b.disabled=true;for(const id of [...selB]){const x=S.buys.find(y=>y.id===id);if(x)await put('buys',{...x,supplier:nm})}selB=new Set();say('Added to '+nm+'.');draw()}
   else if(b.dataset.extf){extF=b.dataset.extf;draw()}
