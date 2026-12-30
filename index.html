@@ -409,6 +409,7 @@ const qtok=t=>toks(t).map(w=>SYN[w]||w);
 function fuzzy(n){
   if(!n||byName(n))return n;
   {const c=byCode(n);if(c)return c.name}
+  {const s=suggest(n),ns=String(n).match(/\d{3,6}/g)||[];if(s&&ns.some(x=>[s.name,s.code,...(s.alias||[])].join(' ').includes(x)))return s.name}
   const q=[...new Set(qtok(n))];if(!q.length)return n;
   const sc=S.items.map(i=>{
     let best={cov:0,w:0};
