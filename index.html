@@ -472,7 +472,7 @@ async function commit(kind){
   for(const r of d.rows.filter(r=>r.on&&r.name.trim()&&num(r.qty))){
     const qty=+r.qty,sell=num(r.sell),buy=num(r.buy);let it=byName(r.name),ok;
     if(kind==='sales'){
-      if(!r.ext&&!it&&r.mode==='add'){const n=withBuy({id:newId(),name:r.name.trim(),open:qty,buy:null,sell:null},buy);if(await put('items',n))it=n}
+      if(!r.ext&&!it&&r.mode==='add'){const n=withBuy({id:newId(),name:r.name.trim(),open:0,buy:null,sell:null},buy);if(await put('items',n))it=n}
       if(!r.ext&&it&&buy!=null&&it.buy!=null&&buy!==it.buy&&await askPrice(it,buy)){const n=withBuy(it,buy);if(await put('items',n))it=n}
       ok=await put('sales',{id:newId(),date:r.date,customer:r.who,name:r.name.trim(),itemId:r.ext?null:it?.id??null,ext:r.ext,qty,sell,buy:buy??(r.ext?null:it?.buy??null),status:r.status,paidAmt:['paid','adjust'].includes(r.status)?(sell??0)*qty:0,paidDate:['paid','adjust'].includes(r.status)?r.date:'',...(r.ext?{supplier:(r.src||'').trim(),buyDate:r.date,supStatus:'due',supPaid:0}:{})});
     }else{
@@ -495,7 +495,7 @@ document.addEventListener('submit',async e=>{
   if(e.target.classList.contains('payform')){const f=e.target,b=f.querySelector('button');b.disabled=true;const el=f.elements;if(await pay(f.dataset.side,f.dataset.name,+el.amt.value,el.dt.value,el.kind.value,el.note.value.trim())){say('Recorded.');draw()}else b.disabled=false;return}const f=e.target.id,v=id=>$('#'+id).value;
   if(f==='fEdit'){const s=S.sales.find(x=>x.id===editId);if(!s)return;const name=v('en').trim(),ext=!!v('esrc'),it=ext?null:byName(name);
     const wasSup=s.ext&&['paid','adjust'].includes(s.supStatus),wasDone=['paid','adjust'].includes(s.status),sell=num(v('es')),qty=+v('eq'),st=v('est'),done=['paid','adjust'].includes(st),sdone=['paid','adjust'].includes(v('ess')),bp=num(v('eb'));
-    let it2=it;if(!ext&&!it&&v('eadd')==='add'&&name&&!['return'].includes(st)){const n=withBuy({id:newId(),name,open:qty,buy:null,sell:null},bp);if(await put('items',n))it2=n}
+    let it2=it;if(!ext&&!it&&v('eadd')==='add'&&name&&!['return'].includes(st)){const n=withBuy({id:newId(),name,open:0,buy:null,sell:null},bp);if(await put('items',n))it2=n}
     const o={...s,date:v('ed'),customer:v('ec'),name:ext||!it2?name:it2.name,itemId:ext?null:(it2?it2.id:null),ext,qty,sell,buy:bp,status:st,paidAmt:done?(sell??0)*qty:(wasDone?0:(+s.paidAmt||0)),paidDate:done?(v('espd')||s.paidDate||v('ed')):(wasDone?'':(s.paidDate||''))};
     if(ext){Object.assign(o,{supplier:v('esup').trim(),buyDate:v('ebd')||v('ed'),supStatus:v('ess'),supPaid:sdone?(bp??0)*qty:(wasSup?0:(+s.supPaid||0)),supPaidDate:sdone?(v('essd')||s.supPaidDate||v('ebd')||v('ed')):(wasSup?'':(s.supPaidDate||'')),supNote:v('esn').trim()})}
     else{for(const k of ['supplier','buyDate','supStatus','supPaid','supPaidDate','supNote'])delete o[k]}
